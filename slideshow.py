@@ -404,6 +404,7 @@ def build_video(pkg: dict, parts_tl: list[dict], assets: Path, work: Path, mixed
         if s["id"] in seen:
             raise ValueError(f"trùng id slide: {s['id']}")
         seen.add(s["id"])
+    kling.set_model(pkg.get("kling_model"))
     total = kling.budget(D / 60, pkg.get("kling_max"))
     slide_budget = total - (1 if (pkg.get("thumbnail_kling") or {}).get("prompt") else 0)
     pkg["_kling_total"] = total
