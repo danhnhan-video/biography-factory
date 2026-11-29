@@ -37,4 +37,7 @@ jobs:
           sudo apt-get -qq install -y ffmpeg fonts-dejavu-core fonts-noto-core > /dev/null
       - run: pip install -q -r requirements.txt
       - name: Dựng sách nói
-        run: python -m factory.audiobook
+        run: |
+          # file mã nguồn tải lên thư mục gốc của repo → chép đè vào factory/ trước khi chạy
+          for f in kling.py slideshow.py audiobook.py thumbnail.py; do if [ -f "$f" ]; then cp -f "$f" factory/; echo "dùng $f ở thư mục gốc"; fi; done
+          python -m factory.audiobook
