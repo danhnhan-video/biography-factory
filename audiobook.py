@@ -364,13 +364,20 @@ def server():
     notify.send("🎧 Bắt đầu dựng sách nói", f"{pkg.get('book')} – Tập {pkg.get('episode')}")
     assets, out = WORK / "assets" / pkg["slug"], WORK / "out" / pkg["slug"]
     assets.mkdir(parents=True, exist_ok=True); (out / "_work" / "audio").mkdir(parents=True, exist_ok=True)
+    def _dl(a, dest):                                   # bỏ qua Google Docs/Sheets (không tải dạng nhị phân được)
+        if str(a.get("mimeType", "")).startswith("application/vnd.google-apps"):
+            return
+        try:
+            d.download(a["id"], str(dest))
+        except Exception as e:
+            print(f"⚠ bỏ qua file {a.get('name')}: {str(e)[:120]}")
     for a in d.ls(pkg["assets_folder_id"], folder=False):
-        d.download(a["id"], str(assets / a["name"]))
+        _dl(a, assets / a["name"])
     if pkg.get("refs_folder_id"):                         # ảnh mẫu nhân vật dùng chung cả cuốn
         (assets / "_refs").mkdir(parents=True, exist_ok=True)
         for a in d.ls(pkg["refs_folder_id"], folder=False):
             if a["name"].lower().endswith((".jpg", ".jpeg", ".png")):
-                d.download(a["id"], str(assets / "_refs" / a["name"]))
+                _dl(a, assets / "_refs" / a["name"])
     dst = pkg["output_folder_id"]
     au = d.ls(dst, "audio", folder=True)
     src_ids = [au[0]["id"]] if au else []
@@ -380,7 +387,7 @@ def server():
         for a in d.ls(sid, folder=False):
             p = out / "_work" / "audio" / a["name"]
             if not p.exists() and a["name"].endswith((".mp3", ".txt")):
-                d.download(a["id"], str(p))
+                _dl(a, p)
     try:
         r = build_episode(pkg, assets, out, cfg, music)
         vp.log("Tải kết quả lên Google Drive…")
