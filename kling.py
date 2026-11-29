@@ -26,11 +26,12 @@ NEGATIVE = ("text, letters, caption, subtitles, watermark, logo, signature, mode
 
 
 def budget(minutes: float, override=None) -> int:
-    """Số ảnh Kling tối đa cho 1 tập (gồm cả thumbnail): 7–10 tuỳ độ dài (~1 ảnh / 7 phút).
-    50 phút → 7, 55 → 8, 60–65 → 9, ≥ 67 → 10. Gói có thể ghi đè bằng "kling_max"."""
+    """Số ảnh cảnh Kling tối đa cho 1 tập (gồm cả thumbnail): 3–6 tuỳ độ dài.
+    < 45 phút → 3, < 55 → 4, < 65 → 5, còn lại → 6. Gói có thể ghi đè bằng "kling_max".
+    Ảnh mẫu nhân vật (ref_*.jpg) tạo 1 lần cho cả cuốn, không tính vào hạn mức này."""
     if override:
         return max(0, int(override))
-    return max(7, min(10, round(minutes / 7)))
+    return 3 if minutes < 45 else 4 if minutes < 55 else 5 if minutes < 65 else 6
 
 
 def available() -> bool:
@@ -56,15 +57,43 @@ def _hdr():
     return {"Authorization": f"Bearer {_token()}", "Content-Type": "application/json"}
 
 
+def ref_b64(path: Path, max_side: int = 1536) -> str:
+    """Ảnh mẫu → base64 thuần (không có tiền tố data:), jpg ≤ max_side px."""
+    from io import BytesIO
+    from PIL import Image
+    im = Image.open(path).convert("RGB"); im.thumbnail((max_side, max_side))
+    buf = BytesIO(); im.save(buf, "JPEG", quality=92)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
 def generate(prompt: str, out: Path, negative: str = "", aspect: str = "16:9", style: bool = True,
-             log=print, timeout_s: int = 600) -> Path:
-    """Tạo 1 ảnh, tải về `out` (jpg/png). Lỗi thì raise RuntimeError."""
-    full = f"{prompt.strip().rstrip('.')}. {STYLE}" if style else prompt
-    body = {"model_name": MODEL, "prompt": full[:2500], "negative_prompt": (negative or NEGATIVE)[:2500],
-            "n": 1, "aspect_ratio": aspect, "resolution": RES}
+             log=print, timeout_s: int = 900, refs: list | None = None, ref_mode: str = "subject",
+             human_fidelity: float = 0.75, image_fidelity: float = 0.5) -> Path:
+    """Tạo 1 ảnh, tải về `out`. Lỗi thì raise RuntimeError.
+    refs = danh sách ảnh mẫu nhân vật (Path):
+      • 0 ảnh  → text-to-image (kling-v2-1: 4 đơn vị)
+      • 1 ảnh  → image-to-image có tham chiếu nhân vật, `image_reference` subject/face (8 đơn vị)
+      • 2–4 ảnh → multi-image-to-image, mỗi ảnh một nhân vật (16 đơn vị)"""
+    structured = "LIGHTING:" in prompt and "COMPOSITION:" in prompt   # prompt 10 lớp đã đủ phong cách → không gắn STYLE
+    full = f"{prompt.strip().rstrip('.')}. {STYLE}" if style and not structured else prompt.strip()
+    refs = [Path(r) for r in (refs or [])]
+    path = "/v1/images/generations"
+    if not refs:
+        body = {"model_name": MODEL, "prompt": full[:2500], "negative_prompt": (negative or NEGATIVE)[:2500],
+                "n": 1, "aspect_ratio": aspect, "resolution": RES}
+    elif len(refs) == 1:                                    # negative_prompt không dùng được khi có ảnh mẫu
+        body = {"model_name": "kling-v2-1", "prompt": full[:2500], "image": ref_b64(refs[0]),
+                "image_reference": ref_mode, "image_fidelity": image_fidelity, "n": 1,
+                "aspect_ratio": aspect, "resolution": RES}
+        if ref_mode == "subject":
+            body["human_fidelity"] = human_fidelity
+    else:
+        path = "/v1/images/multi-image2image"
+        body = {"model_name": "kling-v2-1", "prompt": full[:2500], "n": 1, "aspect_ratio": aspect,
+                "subject_image_list": [{"subject_image": ref_b64(r)} for r in refs[:4]]}
     delay = 2
     for attempt in range(8):                               # tạo task (chờ khi vượt giới hạn song song)
-        r = requests.post(f"{BASE}/v1/images/generations", headers=_hdr(), json=body, timeout=60)
+        r = requests.post(f"{BASE}{path}", headers=_hdr(), json=body, timeout=90)
         j = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if r.status_code == 200 and j.get("code") == 0:
             tid = j["data"]["task_id"]; break
@@ -73,13 +102,16 @@ def generate(prompt: str, out: Path, negative: str = "", aspect: str = "16:9", s
         if r.status_code == 400 and "resolution" in body:   # model không nhận tham số resolution → bỏ đi, thử lại
             log(f"    Kling từ chối tham số ({str(j or r.text)[:120]}) — thử lại không có resolution")
             body.pop("resolution"); continue
+        if r.status_code == 400 and "human_fidelity" in body:
+            log(f"    Kling từ chối tham số ({str(j or r.text)[:120]}) — thử lại không có human_fidelity")
+            body.pop("human_fidelity"); continue
         raise RuntimeError(f"Kling tạo task lỗi HTTP {r.status_code}: {str(j or r.text)[:200]}")
     else:
         raise RuntimeError("Kling: vượt giới hạn song song quá lâu")
     t0 = time.time()
     while time.time() - t0 < timeout_s:                     # chờ kết quả
         time.sleep(6)
-        g = requests.get(f"{BASE}/v1/images/generations/{tid}", headers=_hdr(), timeout=60).json()
+        g = requests.get(f"{BASE}{path}/{tid}", headers=_hdr(), timeout=60).json()
         d = g.get("data") or {}
         st = d.get("task_status")
         if st == "succeed":
@@ -92,3 +124,35 @@ def generate(prompt: str, out: Path, negative: str = "", aspect: str = "16:9", s
         if st == "failed":
             raise RuntimeError(f"Kling: task thất bại — {d.get('task_status_msg', '')[:200]}")
     raise RuntimeError("Kling: quá thời gian chờ")
+
+
+def ensure_refs(pkg: dict, refdir: Path, log=print) -> tuple[dict, list]:
+    """Ảnh mẫu nhân vật (chân dung 'casting') dùng chung cả cuốn: pkg["characters"] = {MÃ: {prompt, from?}}.
+    File ref_<MÃ>.jpg đã có trong refdir thì dùng lại; chưa có thì tạo 1 lần (text-to-image 4 đơn vị, hoặc
+    từ ảnh mẫu khác bằng tham chiếu khuôn mặt nếu có "from" — 8 đơn vị). Trả về ({mã: path}, [file mới])."""
+    refdir.mkdir(parents=True, exist_ok=True)
+    chars = pkg.get("characters") or {}
+    got, new = {}, []
+    pending = dict(chars)
+    for _ in range(len(chars) + 1):                        # xử lý "from" theo thứ tự phụ thuộc
+        for code, c in list(pending.items()):
+            p = refdir / f"ref_{code}.jpg"
+            if p.exists():
+                got[code] = p; pending.pop(code); continue
+            base = c.get("from")
+            if base and base not in got:
+                continue
+            if not available():
+                pending.pop(code); log(f"  ảnh mẫu {code}: chưa có khóa Kling"); continue
+            try:
+                log(f"  ảnh mẫu nhân vật {code}: Kling đang tạo…")
+                raw = refdir / f"ref_{code}.raw"
+                generate(c["prompt"], raw, aspect="3:4", log=log,
+                         refs=[got[base]] if base else None, ref_mode="face", image_fidelity=0.8)
+                from PIL import Image
+                Image.open(raw).convert("RGB").save(p, quality=93); raw.unlink()
+                got[code] = p; new.append(p)
+            except Exception as e:
+                log(f"  ảnh mẫu {code} lỗi: {str(e)[:150]}")
+            pending.pop(code)
+    return got, new

@@ -366,6 +366,11 @@ def server():
     assets.mkdir(parents=True, exist_ok=True); (out / "_work" / "audio").mkdir(parents=True, exist_ok=True)
     for a in d.ls(pkg["assets_folder_id"], folder=False):
         d.download(a["id"], str(assets / a["name"]))
+    if pkg.get("refs_folder_id"):                         # ảnh mẫu nhân vật dùng chung cả cuốn
+        (assets / "_refs").mkdir(parents=True, exist_ok=True)
+        for a in d.ls(pkg["refs_folder_id"], folder=False):
+            if a["name"].lower().endswith((".jpg", ".jpeg", ".png")):
+                d.download(a["id"], str(assets / "_refs" / a["name"]))
     dst = pkg["output_folder_id"]
     au = d.ls(dst, "audio", folder=True)
     src_ids = [au[0]["id"]] if au else []
@@ -387,6 +392,8 @@ def server():
             d.upload(str(p), aid)
         for p in pkg.get("_kling_new") or []:            # ảnh Kling mới → lưu vào assets để lần sau dùng lại
             d.upload(str(p), pkg["assets_folder_id"])
+        for p in pkg.get("_new_refs") or []:             # ảnh mẫu nhân vật mới → thư mục chung của cuốn
+            d.upload(str(p), pkg.get("refs_folder_id") or pkg["assets_folder_id"])
         d.move(f["id"], ids["_dang_lam"], ids["_done"])
         notify.send(f"✅ Xong sách nói: {pkg.get('book')} – Tập {pkg.get('episode')}",
                     f"Video {vp.fmt_ts(r['duration'])} + Shorts", link=folder_link(dst))
@@ -399,6 +406,8 @@ def server():
                 d.upload(str(p), aid)
             for p in pkg.get("_kling_new") or []:
                 d.upload(str(p), pkg["assets_folder_id"])
+            for p in pkg.get("_new_refs") or []:
+                d.upload(str(p), pkg.get("refs_folder_id") or pkg["assets_folder_id"])
         except Exception:
             pass
         d.move(f["id"], ids["_dang_lam"], ids["_loi"]); d.write_text(f["name"] + ".loi.txt", msg, ids["_loi"])

@@ -93,7 +93,8 @@ def _crop(src: Path, out: Path, where: str, zoom: float = 1.45) -> Path:
     return out
 
 
-def resolve_images(slides: list[dict], assets: Path, d: Path, kling_budget: int | None = None) -> list[str]:
+def resolve_images(slides: list[dict], assets: Path, d: Path, kling_budget: int | None = None,
+                   refmap: dict | None = None, extra: dict | None = None) -> list[str]:
     """Gắn `_img` (đường dẫn ảnh) + `_credit` cho từng slide. Trả về báo cáo.
     kling_budget: số ảnh Kling tối đa được dùng cho các slide (None = không giới hạn)."""
     d.mkdir(parents=True, exist_ok=True)
@@ -123,7 +124,8 @@ def resolve_images(slides: list[dict], assets: Path, d: Path, kling_budget: int 
         for kind, u in tries:
             try:
                 if kind == "kling":
-                    h = hashlib.sha1((u + "|" + (s.get("negative_prompt") or "") + kling.MODEL).encode()).hexdigest()[:8]
+                    rcodes = list(s.get("refs") or [])
+                    h = hashlib.sha1((u + "|" + (s.get("negative_prompt") or "") + kling.MODEL + "|" + ",".join(rcodes)).encode()).hexdigest()[:8]
                     name = f"kling_{sid}_{h}.jpg"
                     cached = assets / name
                     if cached.exists():
@@ -134,7 +136,13 @@ def resolve_images(slides: list[dict], assets: Path, d: Path, kling_budget: int 
                             raise RuntimeError("chưa cấu hình KLING_API_KEY / KLING_ACCESS_KEY + KLING_SECRET_KEY")
                         vp.log(f"  ảnh {sid}: Kling đang tạo…")
                         raw = d / f"{sid}.kling.raw"
-                        kling.generate(u, raw, negative=s.get("negative_prompt", ""), log=vp.log)
+                        rp = [(refmap or {}).get(c) for c in rcodes]
+                        if any(x is None for x in rp):
+                            vp.log(f"  ảnh {sid}: thiếu ảnh mẫu {rcodes} → tạo không có tham chiếu")
+                            rp = []
+                        kling.generate(u, raw, negative=s.get("negative_prompt", ""), log=vp.log, refs=rp,
+                                       ref_mode=s.get("ref_mode", "subject"),
+                                       human_fidelity=float(s.get("human_fidelity", 0.75)))
                         vp.save_image(raw.read_bytes(), out); raw.unlink()
                         new = d / name; new.write_bytes(out.read_bytes())
                         s["_kling_new"] = new
@@ -188,6 +196,8 @@ def resolve_images(slides: list[dict], assets: Path, d: Path, kling_budget: int 
                 s["_img"], s["_credit"] = None, ""
                 report.append(f"{sid}: ✗ THIẾU ẢNH — dùng poster của phần")
     byid = {s["id"]: s for s in slides}
+    for k, v in (extra or {}).items():                   # nguồn ảnh ngoài slide (vd "thumb" = nền thumbnail Kling)
+        byid.setdefault(k, {"id": k, "_img": v, "_credit": "Minh họa AI: Kling · Sách nói Monte Cristo"})
     for s in slides:                                     # slide dùng lại ảnh của slide khác (cắt cận)
         if not s.get("same_as"):
             continue
@@ -398,7 +408,22 @@ def build_video(pkg: dict, parts_tl: list[dict], assets: Path, work: Path, mixed
     slide_budget = total - (1 if (pkg.get("thumbnail_kling") or {}).get("prompt") else 0)
     pkg["_kling_total"] = total
     vp.log(f"4a/5 Tải {len(all_slides)} ảnh slide (Kling tối đa {slide_budget} ảnh slide, tổng {total} ảnh/tập)…")
-    report = resolve_images(all_slides, assets, work / "images", slide_budget)
+    refmap, newrefs = {}, []
+    if pkg.get("characters"):
+        vp.log("4a/5 Ảnh mẫu nhân vật (dùng chung cả cuốn)…")
+        refmap, newrefs = kling.ensure_refs(pkg, assets / "_refs", log=vp.log)
+    pkg["_new_refs"] = newrefs
+    extra = {}
+    if (pkg.get("thumbnail_kling") or {}).get("prompt"):    # vẽ nền thumbnail trước để slide có thể dùng lại
+        try:
+            from . import thumbnail as th
+            bg, newbg = th.background(pkg, assets, work, refmap, log=vp.log)
+            extra["thumb"] = bg; pkg["_thumb_bg"] = bg
+            if newbg:
+                pkg["_thumb_new"] = newbg
+        except Exception as e:
+            vp.log(f"  nền thumbnail Kling lỗi: {str(e)[:120]}")
+    report = resolve_images(all_slides, assets, work / "images", slide_budget, refmap, extra)
     pkg["_kling_new"] = [s["_kling_new"] for s in all_slides if s.get("_kling_new")]
 
     # dòng thời gian hình: (t, ảnh, tiêu đề, nhãn, credit, motion)
@@ -474,5 +499,6 @@ def build_video(pkg: dict, parts_tl: list[dict], assets: Path, work: Path, mixed
     plan = [f"{vp.fmt_ts(v['t'])}  {v['id']:<8} {v['motion']:<9} {v.get('title') or ''} [{Path(str(v['img'])).name}]" for v in vis]
     (work / "slide_plan.txt").write_text("\n".join(plan), encoding="utf-8")
     pkg["_slide_imgs"] = {s["id"]: s.get("_img") for s in all_slides}
-    pkg["_kling_new"] = [s["_kling_new"] for s in all_slides if s.get("_kling_new")]
+    pkg["_kling_new"] = [s["_kling_new"] for s in all_slides if s.get("_kling_new")] + \
+        ([pkg["_thumb_new"]] if pkg.get("_thumb_new") else [])
     return report + ["", "KẾ HOẠCH SLIDE:"] + plan
