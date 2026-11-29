@@ -114,7 +114,7 @@ def compose(bg: Path, spec: dict, pkg: dict, assets: Path, out: Path) -> Path:
         for ln in lines:
             _shadow_text(im, (X, yh), ln, fh, (255, 255, 255), stroke=2, blur=6); yh += int(fh.size * 1.08)
     if spec.get("badge"):
-        fb = _font(assets, fl, 34, SANS); t = spec["badge"].upper()
+        t = spec["badge"].upper(); fb = _fit(d, t, assets, fl, 34, 22, maxw, SANS)
         w = d.textlength(t, font=fb); by = TH - 104
         d.rounded_rectangle([X - 2, by, X + w + 48, by + 64], radius=8, fill=GOLD)
         d.text((X + 23, by + 12), t, font=fb, fill=INK)
@@ -145,6 +145,37 @@ def background(pkg: dict, assets: Path, work: Path, refmap: dict | None = None, 
     from PIL import Image as _I
     _I.open(raw).convert("RGB").save(new, quality=93); raw.unlink()
     return new, new
+
+
+def series_background(pkg: dict, assets: Path, work: Path, refmap: dict | None = None, log=print):
+    """Nền thumbnail CHUNG của cả cuốn (pkg["series_thumbnail"] = {prompt, refs, file}). Có sẵn trong thư mục
+    ảnh mẫu (assets/_refs) thì dùng lại; chưa có thì Kling vẽ 1 lần. Trả về (ảnh nền, file mới hoặc None)."""
+    spec = pkg.get("series_thumbnail") or {}
+    name = spec.get("file") or "series_thumb_bg.jpg"
+    for c in (assets / "_refs" / name, assets / name, work / name):
+        if c.exists():
+            return c, None
+    if not (spec.get("prompt") and kling.available()):
+        raise RuntimeError("chưa có nền thumbnail chung và không tạo được")
+    log("  nền thumbnail CHUNG của cả cuốn: Kling đang vẽ (chỉ 1 lần)…")
+    raw = work / "series_thumb.raw"
+    rp = [(refmap or {}).get(c) for c in (spec.get("refs") or [])]
+    rp = [] if any(x is None for x in rp) else rp
+    kling.generate(spec["prompt"], raw, aspect="16:9", log=log, refs=rp)
+    new = work / name
+    from PIL import Image as _I
+    _I.open(raw).convert("RGB").save(new, quality=94); raw.unlink()
+    return new, new
+
+
+def make_series(pkg: dict, assets: Path, work: Path, out: Path, log=print):
+    """Thumbnail của tập = nền chung + chữ của tập (series_thumbnail.series/title + "Tập N" + "Từ chương … đến chương …")."""
+    spec = dict(pkg.get("series_thumbnail") or {})
+    bg = Path(pkg["_series_bg"]) if pkg.get("_series_bg") else series_background(pkg, assets, work, None, log)[0]
+    spec.setdefault("hook", f"Tập {pkg.get('episode', '')}")
+    spec["hook"] = pkg.get("thumb_episode") or spec["hook"]
+    spec["badge"] = pkg.get("thumb_chapters") or spec.get("badge", "")
+    return compose(bg, spec, pkg, assets, out)
 
 
 def make(pkg: dict, assets: Path, work: Path, out: Path, log=print) -> tuple[Path, Path | None]:

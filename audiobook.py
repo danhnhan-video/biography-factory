@@ -241,7 +241,15 @@ def finish(pkg, timeline, assets, out, work, vcfg, music, tts, video):
         chapters.append((outro_start, pkg["youtube"].get("outro_label", "Lời kết")))
     write_meta(pkg, chapters, out)
     thumb_done = False
-    if (pkg.get("thumbnail_kling") or {}).get("prompt"):     # nền thumbnail do Kling vẽ, chữ do máy chủ đặt
+    if pkg.get("series_thumbnail"):                          # nền chung của cả cuốn + chữ của tập
+        try:
+            from . import thumbnail as th
+            th.make_series(pkg, assets, work, out / "thumbnail.jpg", log=vp.log)
+            thumb_done = True
+            vp.log("   thumbnail ✓ (nền chung)")
+        except Exception as e:
+            vp.log(f"   thumbnail chung lỗi ({str(e)[:120]}) → thử cách khác")
+    if not thumb_done and (pkg.get("thumbnail_kling") or {}).get("prompt"):     # nền thumbnail do Kling vẽ
         try:
             from . import thumbnail as th
             _, new = th.make(pkg, assets, work, out / "thumbnail.jpg", log=vp.log)
@@ -276,6 +284,9 @@ def write_meta(pkg: dict, chapters: list[tuple[float, str]], d: Path):
             desc = re.sub(r"(?m)^🎵.*$", lambda _: line, desc, count=1)
         else:
             desc += "\n" + line
+    creds = pkg.get("_image_credits") or []
+    if creds:                                            # ghi công ảnh tư liệu (không in lên hình)
+        desc += "\n🖼 Hình ảnh tư liệu: " + "; ".join(creds)[:600] + ". Minh họa khác: Kling AI."
     if "{CHAPTERS}" not in m["description"]:
         desc += f"\n\n⏱️ MỤC LỤC\n{chap}"
     desc = f"{desc}\n\n{tags}\n"

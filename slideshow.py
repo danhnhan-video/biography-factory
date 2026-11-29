@@ -42,6 +42,8 @@ XF = 1.2                 # giây chuyển cảnh giữa hai slide
 MIN_SLIDE = 18.0         # slide ngắn hơn thì gộp vào slide trước
 MOTIONS = ["zoom_in", "zoom_out", "pan_right", "pan_left", "tilt_down", "tilt_up", "diag"]
 GOLD, CREAM = (214, 174, 96), (243, 233, 210)
+AMBER = (255, 190, 72)    # vàng cam sáng cho tên chương
+LABEL_PX = 75             # = 2,5 × cỡ cũ (30px)
 BAD_LIC = ("nc", "nd", "fair use", "non-free", "all rights reserved", "copyrighted")
 
 
@@ -283,9 +285,21 @@ def render_layers(v: dict, assets: Path, pkg: dict, d: Path) -> tuple[Path, Path
     txt.paste(Image.new("RGBA", (W, 300), (0, 0, 0, 255)), (0, H - 300), grad.resize((W, 300)))
     gtop = Image.new("L", (1, 140)); [gtop.putpixel((0, y), int(150 * (1 - y / 139))) for y in range(140)]
     txt.paste(Image.new("RGBA", (W, 140), (0, 0, 0, 255)), (0, 0), gtop.resize((W, 140)))
-    if v.get("label"):
-        f = _font(assets, pkg, "label", 30, v["label"])
-        dr.text((84, 52), v["label"].upper(), font=f, fill=GOLD + (235,))
+    if v.get("label"):                                     # tên chương góc trên trái: chữ lớn (75px), vàng cam sáng
+        lab = v["label"].upper()
+        f = _font(assets, pkg, "label", LABEL_PX, lab)
+        lines = _wrap(dr, lab, f, W - 200)[:2]
+        gtop2 = Image.new("L", (1, 320)); [gtop2.putpixel((0, y), int(185 * (1 - y / 319) ** 1.2)) for y in range(320)]
+        txt.alpha_composite(Image.composite(Image.new("RGBA", (W, 320), (0, 0, 0, 255)),
+                                            Image.new("RGBA", (W, 320), (0, 0, 0, 0)), gtop2.resize((W, 320))), (0, 0))
+        dr = ImageDraw.Draw(txt)
+        y = 44
+        for ln in lines:
+            sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(sh).text((88, y + 4), ln, font=f, fill=(0, 0, 0, 200))
+            txt.alpha_composite(sh.filter(ImageFilter.GaussianBlur(5))); dr = ImageDraw.Draw(txt)
+            dr.text((84, y), ln, font=f, fill=AMBER + (255,), stroke_width=2, stroke_fill=(40, 22, 0, 200))
+            y += int(f.size * 1.12)
     if v.get("title"):
         f = _font(assets, pkg, "title", 60, v["title"])
         lines = _wrap(dr, v["title"], f, W - 520)[:2]
@@ -293,10 +307,7 @@ def render_layers(v: dict, assets: Path, pkg: dict, d: Path) -> tuple[Path, Path
         dr.rectangle([70, y + 8, 78, y + step * len(lines) - 4], fill=GOLD + (255,))
         for ln in lines:
             dr.text((104, y), ln, font=f, fill=CREAM + (255,)); y += step
-    if v.get("credit"):
-        c = " ".join(str(v["credit"]).split())[:110]
-        f2 = vp.font(20, bold=False, text=c)
-        dr.text((W - 60 - dr.textlength(c, font=f2), 52), c, font=f2, fill=(255, 255, 255, 140))  # góc trên phải
+    # không in dòng nguồn/credit lên hình (người dùng yêu cầu); ghi công ảnh Commons đưa vào mô tả YouTube
     txt.save(txt_out)
     sigf.write_text(sig, encoding="utf-8")
     return bg_out, txt_out
@@ -415,6 +426,15 @@ def build_video(pkg: dict, parts_tl: list[dict], assets: Path, work: Path, mixed
         refmap, newrefs = kling.ensure_refs(pkg, assets / "_refs", log=vp.log)
     pkg["_new_refs"] = newrefs
     extra = {}
+    if pkg.get("series_thumbnail"):                          # nền thumbnail chung của cả cuốn (tạo 1 lần)
+        try:
+            from . import thumbnail as th
+            bg, newbg = th.series_background(pkg, assets, work, refmap, log=vp.log)
+            pkg["_series_bg"] = bg
+            if newbg:
+                pkg["_new_refs"] = list(pkg.get("_new_refs") or []) + [newbg]
+        except Exception as e:
+            vp.log(f"  nền thumbnail chung lỗi: {str(e)[:120]}")
     if (pkg.get("thumbnail_kling") or {}).get("prompt"):    # vẽ nền thumbnail trước để slide có thể dùng lại
         try:
             from . import thumbnail as th
@@ -500,6 +520,10 @@ def build_video(pkg: dict, parts_tl: list[dict], assets: Path, work: Path, mixed
     plan = [f"{vp.fmt_ts(v['t'])}  {v['id']:<8} {v['motion']:<9} {v.get('title') or ''} [{Path(str(v['img'])).name}]" for v in vis]
     (work / "slide_plan.txt").write_text("\n".join(plan), encoding="utf-8")
     pkg["_slide_imgs"] = {s["id"]: s.get("_img") for s in all_slides}
+    shown = {v["id"] for v in vis}
+    pkg["_image_credits"] = list(dict.fromkeys(
+        s.get("_credit") for s in all_slides
+        if s["id"] in shown and s.get("_credit") and "Kling" not in s.get("_credit", "") and "Claude" not in s.get("_credit", "")))
     pkg["_kling_new"] = [s["_kling_new"] for s in all_slides if s.get("_kling_new")] + \
         ([pkg["_thumb_new"]] if pkg.get("_thumb_new") else [])
     return report + ["", "KẾ HOẠCH SLIDE:"] + plan

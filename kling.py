@@ -87,12 +87,13 @@ def _gen4(prompt: str, out: Path, aspect: str, refs: list, log, timeout_s: int) 
 
 
 def budget(minutes: float, override=None) -> int:
-    """Số ảnh cảnh Kling tối đa cho 1 tập (gồm cả thumbnail): 3–6 tuỳ độ dài.
-    < 45 phút → 3, < 55 → 4, < 65 → 5, còn lại → 6. Gói có thể ghi đè bằng "kling_max".
-    Ảnh mẫu nhân vật (ref_*.jpg) tạo 1 lần cho cả cuốn, không tính vào hạn mức này."""
+    """Số ảnh cảnh Kling tối đa cho 1 tập: 3–5 tuỳ độ dài (chỉ những khoảnh khắc xúc động / mấu chốt).
+    < 50 phút → 3, < 62 → 4, còn lại → 5. Gói có thể ghi đè bằng "kling_max".
+    Thumbnail dùng nền CHUNG của cả cuốn (series_thumbnail) → không tốn ảnh mỗi tập.
+    Ảnh mẫu nhân vật và nền thumbnail chung tạo 1 lần cho cả cuốn, không tính vào hạn mức này."""
     if override:
         return max(0, int(override))
-    return 3 if minutes < 45 else 4 if minutes < 55 else 5 if minutes < 65 else 6
+    return 3 if minutes < 50 else 4 if minutes < 62 else 5
 
 
 def available() -> bool:
