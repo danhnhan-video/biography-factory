@@ -19,7 +19,7 @@ Hình (v2, 28/11/2026):
 Kết quả được tải lên `output_folder_id`. Audio đã đọc được lưu lại → chạy lại không tốn credit Vbee lần hai.
 """
 from __future__ import annotations
-import argparse, json, os, random, re, shutil, subprocess, sys, traceback
+import argparse, json, os, random, re, shutil, subprocess, sys, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -388,19 +388,40 @@ def server():
             p = out / "_work" / "audio" / a["name"]
             if not p.exists() and a["name"].endswith((".mp3", ".txt")):
                 _dl(a, p)
+    def _up(path, parent, tries=5):                      # tải lên có thử lại (lỗi mạng/SSL thoáng qua)
+        for k in range(tries):
+            try:
+                return d.upload(str(path), parent)
+            except Exception as e:
+                if k == tries - 1:
+                    raise
+                print(f"⚠ tải lên {Path(path).name} lỗi ({str(e)[:80]}) — thử lại lần {k + 2}")
+                time.sleep(5 * (k + 1))
+
+    def _save_images():                                  # ảnh Kling + ảnh mẫu: lưu TRƯỚC, để không mất khi bước sau lỗi
+        for p in pkg.get("_new_refs") or []:
+            try:
+                _up(p, pkg.get("refs_folder_id") or pkg["assets_folder_id"])
+            except Exception as e:
+                print(f"⚠ không lưu được {Path(p).name}: {str(e)[:100]}")
+        for p in pkg.get("_kling_new") or []:
+            try:
+                _up(p, pkg["assets_folder_id"])
+            except Exception as e:
+                print(f"⚠ không lưu được {Path(p).name}: {str(e)[:100]}")
+        pkg["_new_refs"], pkg["_kling_new"] = [], []
+
     try:
         r = build_episode(pkg, assets, out, cfg, music)
         vp.log("Tải kết quả lên Google Drive…")
-        for p in sorted(out.glob("*")):
-            if p.is_file():
-                d.upload(str(p), dst)
+        _save_images()
+        rep = out / "image_report.txt"
+        files = ([rep] if rep.exists() else []) + [p for p in sorted(out.glob("*")) if p.is_file() and p != rep]
+        for p in files:
+            _up(p, dst)
         aid = d.folder("audio", dst)
         for p in sorted((out / "_work" / "audio").glob("*")):
-            d.upload(str(p), aid)
-        for p in pkg.get("_kling_new") or []:            # ảnh Kling mới → lưu vào assets để lần sau dùng lại
-            d.upload(str(p), pkg["assets_folder_id"])
-        for p in pkg.get("_new_refs") or []:             # ảnh mẫu nhân vật mới → thư mục chung của cuốn
-            d.upload(str(p), pkg.get("refs_folder_id") or pkg["assets_folder_id"])
+            _up(p, aid)
         d.move(f["id"], ids["_dang_lam"], ids["_done"])
         notify.send(f"✅ Xong sách nói: {pkg.get('book')} – Tập {pkg.get('episode')}",
                     f"Video {vp.fmt_ts(r['duration'])} + Shorts", link=folder_link(dst))
@@ -408,13 +429,13 @@ def server():
         msg = f"{type(e).__name__}: {e}\n\n{traceback.format_exc()}"
         print("❌", msg)
         try:
+            _save_images()
+            rep = out / "image_report.txt"
+            if rep.exists():
+                _up(rep, dst)
             aid = d.folder("audio", dst)
             for p in sorted((out / "_work" / "audio").glob("*")):
-                d.upload(str(p), aid)
-            for p in pkg.get("_kling_new") or []:
-                d.upload(str(p), pkg["assets_folder_id"])
-            for p in pkg.get("_new_refs") or []:
-                d.upload(str(p), pkg.get("refs_folder_id") or pkg["assets_folder_id"])
+                _up(p, aid)
         except Exception:
             pass
         d.move(f["id"], ids["_dang_lam"], ids["_loi"]); d.write_text(f["name"] + ".loi.txt", msg, ids["_loi"])
