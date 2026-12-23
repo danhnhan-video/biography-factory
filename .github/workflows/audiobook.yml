@@ -20,6 +20,10 @@ env:
   KLING_SECRET_KEY: ${{ secrets.KLING_SECRET_KEY }}
   KLING_MODEL: ${{ vars.KLING_MODEL || 'kling-v2-1' }}        # Kling Image 2.1; đổi trong Settings → Variables
   KLING_RESOLUTION: ${{ vars.KLING_RESOLUTION || '2k' }}
+  # Bước 8: đăng YouTube kênh @SachNoiTheHeMoi
+  YT_REFRESH_TOKEN_SACHNOI: ${{ secrets.YT_REFRESH_TOKEN_SACHNOI }}
+  YT_CLIENT_JSON: ${{ secrets.YT_CLIENT_JSON }}                     # không có thì dùng GDRIVE_CLIENT_JSON
+  YT_SACHNOI_PRIVACY: ${{ vars.YT_SACHNOI_PRIVACY || 'private' }}   # private | unlisted | public
   PYTHONUNBUFFERED: "1"
  
 jobs:
@@ -39,6 +43,9 @@ jobs:
       - name: Dựng sách nói
         run: |
           # file mã nguồn tải lên thư mục gốc của repo → chép đè vào factory/ trước khi chạy
-          for f in kling.py slideshow.py audiobook.py thumbnail.py; do if [ -f "$f" ]; then cp -f "$f" factory/; echo "dùng $f ở thư mục gốc"; fi; done
+          for f in kling.py slideshow.py audiobook.py thumbnail.py yt_sachnoi.py; do if [ -f "$f" ]; then cp -f "$f" factory/; echo "dùng $f ở thư mục gốc"; fi; done
           python -m factory.audiobook
+      - name: Bước 8 – Đăng YouTube (riêng tư)
+        if: ${{ !cancelled() }}        # dựng tập mới lỗi thì vẫn đăng các tập đang chờ
+        run: python -m factory.yt_sachnoi
  
