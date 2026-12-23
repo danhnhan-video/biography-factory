@@ -15,6 +15,11 @@ env:
   VBEE_TOKEN: ${{ secrets.VBEE_TOKEN }}
   VBEE_APP_ID: ${{ secrets.VBEE_APP_ID }}
   NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+  # Bước 8: đăng YouTube kênh @SachNoiTheHeMoi
+  YT_REFRESH_TOKEN_SACHNOI: ${{ secrets.YT_REFRESH_TOKEN_SACHNOI }}
+  YT_CLIENT_JSON: ${{ secrets.YT_CLIENT_JSON }}
+  YT_PRIVACY: ${{ vars.YT_PRIVACY || 'private' }}     # private | unlisted | public
+  YT_LANGS: ${{ vars.YT_LANGS || 'vi' }}              # ngôn ngữ được đăng, ví dụ: vi,fr,ar
   PYTHONUNBUFFERED: "1"
 
 jobs:
@@ -86,3 +91,17 @@ jobs:
       - name: Ghi nhận lỗi (nếu bị huỷ/quá giờ)
         if: cancelled() || failure()
         run: python -m factory.render --id "${{ matrix.job.id }}" --name "${{ matrix.job.name }}" --fail
+
+  youtube:
+    name: "Bước 8: Đăng YouTube (riêng tư)"
+    needs: [scan, render_vi]              # không phải chờ các bản dịch
+    if: ${{ !cancelled() && needs.scan.result == 'success' }}    # không có video mới vẫn chạy để thử lại phiếu đang chờ
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -q -r requirements.txt
+      - name: Đăng các video đang chờ
+        run: python -m factory.yt_danhnhan
