@@ -98,6 +98,12 @@ def main():
         vp.log("Đang tải kết quả lên Google Drive…")
         dst = push(d, ids, root, out, slug, lang_dir, lang)
         d.move(a.id, ids["_dang_lam"], ids["_done"])
+        try:                                             # bước 8: xếp hàng đăng YouTube (factory/yt_danhnhan.py)
+            from . import yt_danhnhan
+            if yt_danhnhan.enqueue(d, pkg, lang, dst):
+                print("→ đã xếp vào hàng chờ đăng YouTube")
+        except Exception as e:                           # lỗi ở đây không được làm hỏng video đã dựng xong
+            print(f"⚠ chưa xếp được vào hàng chờ YouTube: {str(e)[:200]}")
         mp4 = out / f"{slug}.mp4"
         dur = vp.fmt_ts(vp.duration(mp4)) if mp4.exists() else "chỉ Shorts"
         notify.send(f"✅ Xong: {pkg.get('figure', slug)} – {LANG_NAMES[lang]}",
