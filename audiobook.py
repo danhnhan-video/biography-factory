@@ -434,6 +434,11 @@ def server():
         for p in sorted((out / "_work" / "audio").glob("*")):
             _up(p, aid)
         d.move(f["id"], ids["_dang_lam"], ids["_done"])
+        try:                                             # bước 8: xếp hàng đăng YouTube (factory/yt_sachnoi.py)
+            from . import yt_sachnoi
+            yt_sachnoi.enqueue(d, pkg)
+        except Exception as e:                           # lỗi ở đây không được làm hỏng tập đã dựng xong
+            print(f"⚠ chưa xếp được vào hàng chờ YouTube: {str(e)[:200]}")
         notify.send(f"✅ Xong sách nói: {pkg.get('book')} – Tập {pkg.get('episode')}",
                     f"Video {vp.fmt_ts(r['duration'])} + Shorts", link=folder_link(dst))
     except BaseException as e:
